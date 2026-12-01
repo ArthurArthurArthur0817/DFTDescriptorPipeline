@@ -84,13 +84,16 @@ def _ensure_import_local_modules(base: Path) -> None:
 
 def run_mapping_extraction(base: Path) -> None:
     """
-    Call extract_abcefg_from_logs.py to generate:
+    呼叫 extract_abcefg_from_logs.py 來產生對應的 CSV 檔案：
       BASE/{category}_mapping.csv
     """
+    # 1. 尋找外部解析腳本 (extract_abcefg_from_logs.py)
+    # 優先在傳入的 base 目錄中尋找，若找不到則改到目前腳本所在的目錄尋找
     extractor = base / "extract_abcefg_from_logs.py"
     if not extractor.exists():
         extractor = _script_dir() / "extract_abcefg_from_logs.py"
 
+    # 若兩個路徑都找不到腳本，則拋出 FileNotFoundError 並中止執行
     if not extractor.exists():
         raise FileNotFoundError(
             f"Cannot find extract_abcefg_from_logs.py under BASE or script dir.\n"
@@ -98,28 +101,34 @@ def run_mapping_extraction(base: Path) -> None:
             f"  script dir: {_script_dir()}"
         )
 
+    # 2. 逐一處理全域設定 CASES 中的每一個測試案例/分類
     for case in CASES:
         category = case["category"]
+        # 組合 log 目錄路徑與輸出的 CSV 檔案路徑
         logdir = base / _norm_rel(case["log_subdir"])
         out_csv = base / f"{category}_mapping.csv"
 
+        # 印出目前處理進度與路徑資訊
         print("=" * 80)
         print(f"=== Running mapping for {category} ===")
         print(f"  logdir : {logdir}")
         print(f"  output : {out_csv}")
 
+        # 檢查 log 目錄是否存在，若不存在則印出警告並跳過此分類
         if not logdir.is_dir():
             print(f"  [WARN] logdir not found, skip: {logdir}")
             continue
 
+        # 確保輸出檔案的父目錄存在（若不存在則自動建立）
         out_csv.parent.mkdir(parents=True, exist_ok=True)
 
+        # 3. 執行外部腳本，並將其標準輸出 (stdout) 與錯誤輸出 (stderr) 一併寫入 CSV 檔
         with open(out_csv, "w", encoding="utf-8") as f:
             subprocess.run(
                 [sys.executable, str(extractor), str(logdir), category],
-                stdout=f,
-                stderr=subprocess.STDOUT,
-                check=False,
+                stdout=f,                 # 將執行結果導向輸出檔案
+                stderr=subprocess.STDOUT, # 將錯誤訊息合併至 stdout 一起寫入
+                check=False,              # 即使子程序回傳非 0 狀態碼也不拋出例外，繼續處理下一個案例
             )
         print(f"  -> mapping CSV written: {out_csv}")
 
@@ -264,30 +273,37 @@ def _make_and_save_plot(
 
 def run_all_regressions(base: Path, open_plots: bool = False) -> None:
     """
-    Legacy full pipeline:
-      mapping -> feature extraction -> regression -> plots
-    Kept for backward compatibility.
+    舊版完整流程 (Legacy full pipeline)：
+      mapping -> 特徵擷取 (feature extraction) -> 回歸分析 (regression) -> 繪圖 (plots)
+    保留此函式以維持向下相容性。
     """
+    # 確保能正確匯入位於 base 或專案內的本地模組
     _ensure_import_local_modules(base)
 
     from extractor_regr_paper_descriptors import run_regression_from_mapping  # type: ignore
 
+    # 1. 設定全域環境變數（控制繪圖行為與特徵篩選條件）
     os.environ["OPEN_PLOTS"] = "1" if open_plots else "0"
     os.environ["ATOM_ONLY"] = "1"
     os.environ["PAIR_ONLY_AR"] = "1"
     os.environ["PAIR_ENGINEERED"] = "0"
 
+    # 套用全域環境變數設定 (GLOBAL_ENV)
     for k_env, v_env in GLOBAL_ENV.items():
         os.environ[k_env] = str(v_env)
 
+    # 建立存放所有回歸結果的根目錄
     results_root = base / RESULTS_DIRNAME
     results_root.mkdir(parents=True, exist_ok=True)
 
+    # 暫存原本的 FORCE_K 環境變數，並設定本次要測試的特徵數清單 (K_LIST)
     prev_force_k = os.environ.get("FORCE_K")
     os.environ["FORCE_K"] = ",".join(str(k) for k in K_LIST)
 
+    # 用於收集所有分類的總結資訊，最後輸出成總表
     overall_rows = []
 
+    # 2. 逐一處理 CASES 中的每一個分類/案例
     for case in CASES:
         category = case["category"]
         log_folder = base / _norm_rel(case["log_subdir"])
@@ -295,10 +311,12 @@ def run_all_regressions(base: Path, open_plots: bool = False) -> None:
         xlsx_path = base / _norm_rel(case["xlsx"])
         target = case["target"]
 
+        # 建立該分類專屬的結果輸出目錄與檔名前綴
         case_dir = results_root / category
         case_dir.mkdir(parents=True, exist_ok=True)
         out_prefix = case_dir / category
 
+        # 印出目前執行的分類與相關路徑資訊
         print("=" * 80)
         print(f"=== Running regressions for {category} ===")
         print(f"  mapping : {mapping_csv}")
@@ -306,8 +324,9 @@ def run_all_regressions(base: Path, open_plots: bool = False) -> None:
         print(f"  xlsx    : {xlsx_path}")
         print(f"  target  : {target}")
         print(f"  results : {case_dir}")
-        case_t0 = time.time()
+        case_t0 = time.time()  # 記錄此分類開始執行的時間
 
+        # 備份並套用該分類專屬的環境變數覆寫設定 (CASE_ENV_OVERRIDES)
         prev_env: Dict[str, str] = {}
         overrides = CASE_ENV_OVERRIDES.get(category, {})
         for k_env, v_env in overrides.items():
@@ -316,6 +335,7 @@ def run_all_regressions(base: Path, open_plots: bool = False) -> None:
             os.environ[k_env] = str(v_env)
 
         try:
+            # 檢查必要檔案 (mapping CSV 與目標數據 xlsx) 是否存在，缺少則跳過
             if not mapping_csv.exists():
                 print(f"  [WARN] mapping CSV not found, skip regression: {mapping_csv}")
                 continue
@@ -323,6 +343,7 @@ def run_all_regressions(base: Path, open_plots: bool = False) -> None:
                 print(f"  [WARN] kinetics xlsx not found, skip regression: {xlsx_path}")
                 continue
 
+            # 3. 執行核心回歸流程（讀取 mapping、擷取特徵並建立回歸模型）
             run_regression_from_mapping(
                 mapping_csv=str(mapping_csv),
                 log_folder=str(log_folder),
@@ -333,24 +354,28 @@ def run_all_regressions(base: Path, open_plots: bool = False) -> None:
                 category_name=category,
             )
 
+            # 定義回歸流程產出的檔案路徑
             top_models_csv = Path(f"{out_prefix}_top_models_by_k.csv")
             merged_csv = Path(f"{out_prefix}_features.csv")
             report_json = Path(f"{out_prefix}_regression_report.json")
 
+            # 讀取表現最好的前 TOP_N_MODELS 個模型
             top_rows = _load_top_models(top_models_csv, TOP_N_MODELS)
             if not top_rows:
                 print(f"  [WARN] No rows found in: {top_models_csv}")
                 continue
 
+            # 4. 為前 N 名模型逐一繪製回歸圖 (HTML) 並整理指標
             summary_rows = []
             for rank, row in enumerate(top_rows, start=1):
                 k = int(row.get("k"))
                 feats = str(row.get("features", "")).split("|")
-                feats = [f for f in feats if f]
+                feats = [f for f in feats if f]  # 過濾空字串
 
                 plot_name = f"top{rank}_k{k}_Regression_Plot.html"
                 plot_path = case_dir / plot_name
 
+                # 繪製並儲存互動式回歸圖，同時取得 R2, Q2, CV 方法與回歸方程式
                 r2, q2, cv_name, eq = _make_and_save_plot(
                     merged_csv=merged_csv,
                     target=target,
@@ -373,6 +398,7 @@ def run_all_regressions(base: Path, open_plots: bool = False) -> None:
                     }
                 )
 
+            # 將該分類的 Top-N 模型摘要存成 CSV
             try:
                 import pandas as pd
                 pd.DataFrame(summary_rows).to_csv(
@@ -382,6 +408,7 @@ def run_all_regressions(base: Path, open_plots: bool = False) -> None:
             except Exception as e:
                 print(f"  [WARN] Failed to write top-N summary CSV: {e}")
 
+            # 5. 整理此分類的執行時間與最佳模型報告摘要
             case_elapsed = round(time.time() - case_t0, 6)
             case_model = overrides.get("REGRESSOR", os.environ.get("REGRESSOR", "ols"))
             summary = {
@@ -392,6 +419,7 @@ def run_all_regressions(base: Path, open_plots: bool = False) -> None:
                 "top_models_csv": str(top_models_csv),
                 "regression_report_json": str(report_json),
             }
+            # 若回歸報告 JSON 存在，則補充最佳 R2、Q2、RMSE 與特徵等資訊
             if report_json.exists():
                 try:
                     report = json.loads(report_json.read_text(encoding="utf-8"))
@@ -406,6 +434,8 @@ def run_all_regressions(base: Path, open_plots: bool = False) -> None:
                     )
                 except Exception as e:
                     print(f"  [WARN] Failed to read report JSON for summary: {e}")
+
+            # 加入總表清單，並將單一分類的摘要存成 JSON
             overall_rows.append(summary)
             Path(case_dir / f"{category}_timing_summary.json").write_text(
                 json.dumps(summary, ensure_ascii=False, indent=2),
@@ -413,6 +443,7 @@ def run_all_regressions(base: Path, open_plots: bool = False) -> None:
             )
 
         finally:
+            # 無論成功或發生錯誤，皆還原此分類覆寫過的環境變數，避免影響下一個分類
             for k_env in overrides.keys():
                 if k_env in prev_env:
                     os.environ[k_env] = prev_env[k_env]
@@ -421,18 +452,20 @@ def run_all_regressions(base: Path, open_plots: bool = False) -> None:
 
         print()
 
+    # 6. 還原全域的 FORCE_K 環境變數
     if prev_force_k is None:
         os.environ.pop("FORCE_K", None)
     else:
         os.environ["FORCE_K"] = prev_force_k
 
+    # 7. 將所有分類的執行結果彙整輸出成 all_cases_summary.csv
     if overall_rows:
         try:
             import pandas as pd
             pd.DataFrame(overall_rows).to_csv(
                 results_root / "all_cases_summary.csv",
                 index=False,
-                encoding="utf-8-sig",
+                encoding="utf-8-sig",  # 使用 utf-8-sig 確保 Excel 開啟時中文不亂碼
             )
         except Exception as e:
             print(f"[WARN] Failed to write all_cases_summary.csv: {e}")
