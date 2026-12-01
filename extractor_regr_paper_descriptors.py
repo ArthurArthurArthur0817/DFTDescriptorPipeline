@@ -73,23 +73,38 @@ def _get_model_name() -> str:
 
 
 def _make_regressor():
+    """
+    工廠函式：根據目前設定的模型名稱與環境變數超參數，建立並回傳對應的 scikit-learn 回歸器實例。
+    支援的模型包含：Ridge（脊回歸）、SVR（RBF 核與線性核支持向量回歸），預設為一般線性回歸 (LinearRegression)。
+    """
+    # 1. 取得目前指定使用的模型名稱
     reg = _get_model_name()
+
+    # 2. Ridge 回歸 (L2 正則化線性回歸)
     if reg == "ridge":
-        alpha = float(os.environ.get("RIDGE_ALPHA", "1.0"))
+        alpha = float(os.environ.get("RIDGE_ALPHA", "1.0"))  # 讀取正則化強度 alpha，預設為 1.0
         return Ridge(alpha=alpha)
+
+    # 3. 徑向基函數核 (RBF Kernel) 的支持向量回歸 (SVR)
     if reg in ("svm", "svr", "svr_rbf", "svm_rbf"):
-        c = float(os.environ.get("SVR_C", "10.0"))
-        epsilon = float(os.environ.get("SVR_EPSILON", "0.1"))
+        c = float(os.environ.get("SVR_C", "10.0"))             # 懲罰係數 C，預設為 10.0
+        epsilon = float(os.environ.get("SVR_EPSILON", "0.1"))  # 不敏感損失區間寬度 epsilon，預設為 0.1
         gamma_raw = os.environ.get("SVR_GAMMA", "scale").strip() or "scale"
+        
+        # gamma 可為字串關鍵字 ("scale", "auto") 或自訂浮點數
         if gamma_raw.lower() in {"scale", "auto"}:
             gamma = gamma_raw.lower()
         else:
             gamma = float(gamma_raw)
         return SVR(kernel="rbf", C=c, epsilon=epsilon, gamma=gamma)
+
+    # 4. 線性核 (Linear Kernel) 的支持向量回歸 (SVR)
     if reg in ("svr_linear", "svm_linear"):
-        c = float(os.environ.get("SVR_C", "10.0"))
-        epsilon = float(os.environ.get("SVR_EPSILON", "0.1"))
+        c = float(os.environ.get("SVR_C", "10.0"))             # 懲罰係數 C，預設為 10.0
+        epsilon = float(os.environ.get("SVR_EPSILON", "0.1"))  # 不敏感損失區間寬度 epsilon，預設為 0.1
         return SVR(kernel="linear", C=c, epsilon=epsilon)
+
+    # 5. 預設情況：回傳普通最小平方法線性回歸 (OLS)
     return LinearRegression()
 
 
